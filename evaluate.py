@@ -37,14 +37,15 @@ class PredInfo:
     topk_score_info: str
     rank: int
     correct: bool
-
-
 @torch.no_grad()
 def compute_metrics(hr_tensor: torch.tensor,
                     entities_tensor: torch.tensor,
                     target: List[int],
                     examples: List[Example],
-                    k=3, batch_size=256) -> Tuple:
+                    k=3, batch_size=256,
+                    hr_lap_tensor: torch.tensor = None,
+                    entity_lap_tensor: torch.tensor = None,
+                    lap_weight: float = 0.0) -> Tuple:
     assert hr_tensor.size(1) == entities_tensor.size(1)
     total = hr_tensor.size(0)
     entity_cnt = len(entity_dict)
@@ -55,10 +56,15 @@ def compute_metrics(hr_tensor: torch.tensor,
 
     mean_rank, mrr, hit1, hit3, hit10 = 0, 0, 0, 0, 0
 
+    use_laplacian = hr_lap_tensor is not None and entity_lap_tensor is not None and lap_weight > 0
+
     for start in tqdm.tqdm(range(0, total, batch_size)):
         end = start + batch_size
         # batch_size * entity_cnt
         batch_score = torch.mm(hr_tensor[start:end, :], entities_tensor.t())
+        if use_laplacian:
+            lap_score = torch.mm(hr_lap_tensor[start:end, :], entity_lap_tensor.t())
+            batch_score = (1 - lap_weight) * batch_score + lap_weight * lap_score
         assert entity_cnt == batch_score.size(1)
         batch_target = target[start:end]
 
@@ -111,14 +117,18 @@ def predict_by_split():
 
     predictor = BertPredictor()
     predictor.load(ckt_path=args.eval_model_path)
-    entity_tensor = predictor.predict_by_entities(entity_dict.entity_exs)
+    entity_tensor, lap_entity_tensor = predictor.predict_by_entities(entity_dict.entity_exs)
+    if lap_entity_tensor is not None:
+        lap_entity_tensor = lap_entity_tensor.to(entity_tensor.device)
 
     forward_metrics = eval_single_direction(predictor,
                                             entity_tensor=entity_tensor,
-                                            eval_forward=True)
+                                            eval_forward=True,
+                                            entity_laplacian_tensor=lap_entity_tensor)
     backward_metrics = eval_single_direction(predictor,
                                              entity_tensor=entity_tensor,
-                                             eval_forward=False)
+                                             eval_forward=False,
+                                             entity_laplacian_tensor=lap_entity_tensor)
     metrics = {k: round((forward_metrics[k] + backward_metrics[k]) / 2, 4) for k in forward_metrics}
     logger.info('Averaged metrics: {}'.format(metrics))
 
@@ -133,18 +143,25 @@ def predict_by_split():
 def eval_single_direction(predictor: BertPredictor,
                           entity_tensor: torch.tensor,
                           eval_forward=True,
-                          batch_size=256) -> dict:
+                          batch_size=256,
+                          entity_laplacian_tensor: torch.tensor = None) -> dict:
     start_time = time()
     examples = load_data(args.valid_path, add_forward_triplet=eval_forward, add_backward_triplet=not eval_forward)
 
-    hr_tensor, _ = predictor.predict_by_examples(examples)
+    hr_tensor, _, hr_lap_tensor, _ = predictor.predict_by_examples(examples)
     hr_tensor = hr_tensor.to(entity_tensor.device)
+    lap_query_tensor = None
+    if entity_laplacian_tensor is not None and args.laplacian_score_weight > 0 and hr_lap_tensor is not None:
+        lap_query_tensor = hr_lap_tensor.to(entity_laplacian_tensor.device)
     target = [entity_dict.entity_to_idx(ex.tail_id) for ex in examples]
     logger.info('predict tensor done, compute metrics...')
 
     topk_scores, topk_indices, metrics, ranks = compute_metrics(hr_tensor=hr_tensor, entities_tensor=entity_tensor,
                                                                 target=target, examples=examples,
-                                                                batch_size=batch_size)
+                                                                batch_size=batch_size,
+                                                                hr_lap_tensor=lap_query_tensor,
+                                                                entity_lap_tensor=entity_laplacian_tensor,
+                                                                lap_weight=args.laplacian_score_weight)
     eval_dir = 'forward' if eval_forward else 'backward'
     logger.info('{} metrics: {}'.format(eval_dir, json.dumps(metrics)))
 

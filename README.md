@@ -14,6 +14,7 @@ SimKGC can substantially outperform existing methods on popular benchmark datase
 * python>=3.7
 * torch>=1.6 (for mixed precision training)
 * transformers>=4.15
+* scipy>=1.5 (only needed for Laplacian entity vectors)
 
 All experiments are run with 4 V100(32GB) GPUs.
 
@@ -103,6 +104,38 @@ Step 3, evaluate a trained model
 ```
 bash scripts/eval.sh ./checkpoint/wiki5m_ind/model_last.mdl wiki5m_ind
 ```
+
+## Laplacian Entity Vectors
+
+Run `build_laplacian_embeddings.py` to build a normalized graph Laplacian from the training triples and
+export spectral vectors that can be indexed during training/evaluation:
+
+```
+python build_laplacian_embeddings.py \
+  --train-path ./data/FB15k237/train.txt.json \
+  --num-eigenvectors 128
+```
+
+The script saves a compressed `npz` file (default: `laplacian_vectors_k128.npz`) containing two arrays:
+`entity_ids` (entity id order) and `vectors` (shape `[num_entities, k]`). Use `numpy.load` to read them and
+use the entity order to look up the correct vector for a given entity id. If `entities.json` exists inside
+the dataset directory it will be used to keep the exact entity ordering that SimKGC already relies on. When
+the file is missing the entity list is derived directly from the training triples.
+
+Pass the generated file to training/evaluation scripts via:
+
+```
+--laplacian-path ./data/FB15k237/laplacian_vectors_k128.npz \
+--laplacian-loss-weight 0.2 \
+--laplacian-score-weight 0.5
+```
+
+`laplacian-loss-weight` controls how much the Laplacian-only InfoNCE loss contributes to the total training
+loss, while `laplacian-score-weight` decides what proportion of the final ranking score comes from the
+Laplacian branch (the remainder uses the textual branch). When enabled, the Laplacian vectors are projected
+to BERT’s hidden space and fed through the same transformer as textual inputs (e.g. `[CLS] h_{lap} [SEP]
+r_{text} [SEP]` for the query tower and `[CLS] t_{lap} [SEP]` for the entity tower). The resulting BERT
+representations participate in contrastive training and are fused with textual scores during evaluation.
 
 ## Troubleshooting
 

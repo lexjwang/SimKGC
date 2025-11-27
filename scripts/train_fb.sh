@@ -17,14 +17,14 @@ fi
 
 python3 -u main.py \
 --model-dir "${OUTPUT_DIR}" \
---pretrained-model bert-base-uncased \
+--pretrained-model models/bert-base-uncased \
 --pooling mean \
 --lr 1e-5 \
 --use-link-graph \
 --train-path "$DATA_DIR/train.txt.json" \
 --valid-path "$DATA_DIR/valid.txt.json" \
 --task ${TASK} \
---batch-size 1024 \
+--batch-size 450 \
 --print-freq 20 \
 --additive-margin 0.02 \
 --use-amp \

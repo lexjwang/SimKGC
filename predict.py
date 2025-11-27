@@ -56,6 +56,8 @@ class BertPredictor:
                 self.train_args.__dict__[k] = v
         logger.info('Args used in training: {}'.format(json.dumps(self.train_args.__dict__, ensure_ascii=False, indent=4)))
         args.use_link_graph = self.train_args.use_link_graph
+        if not args.laplacian_path:
+            args.laplacian_path = self.train_args.__dict__.get('laplacian_path', '')
         args.is_test = True
 
     @torch.no_grad()
@@ -68,14 +70,24 @@ class BertPredictor:
             shuffle=False)
 
         hr_tensor_list, tail_tensor_list = [], []
+        lap_hr_list, lap_tail_list = [], []
         for idx, batch_dict in enumerate(data_loader):
             if self.use_cuda:
                 batch_dict = move_to_cuda(batch_dict)
             outputs = self.model(**batch_dict)
             hr_tensor_list.append(outputs['hr_vector'])
             tail_tensor_list.append(outputs['tail_vector'])
+            if outputs.get('lap_hr_vector') is not None:
+                lap_hr_list.append(outputs['lap_hr_vector'])
+            if outputs.get('lap_tail_vector') is not None:
+                lap_tail_list.append(outputs['lap_tail_vector'])
 
-        return torch.cat(hr_tensor_list, dim=0), torch.cat(tail_tensor_list, dim=0)
+        lap_hr_tensor = torch.cat(lap_hr_list, dim=0) if lap_hr_list else None
+        lap_tail_tensor = torch.cat(lap_tail_list, dim=0) if lap_tail_list else None
+        return (torch.cat(hr_tensor_list, dim=0),
+                torch.cat(tail_tensor_list, dim=0),
+                lap_hr_tensor,
+                lap_tail_tensor)
 
     @torch.no_grad()
     def predict_by_entities(self, entity_exs) -> torch.tensor:
@@ -91,11 +103,15 @@ class BertPredictor:
             shuffle=False)
 
         ent_tensor_list = []
+        lap_tensor_list = []
         for idx, batch_dict in enumerate(tqdm.tqdm(data_loader)):
             batch_dict['only_ent_embedding'] = True
             if self.use_cuda:
                 batch_dict = move_to_cuda(batch_dict)
             outputs = self.model(**batch_dict)
             ent_tensor_list.append(outputs['ent_vectors'])
+            if outputs.get('lap_ent_vectors') is not None:
+                lap_tensor_list.append(outputs['lap_ent_vectors'])
 
-        return torch.cat(ent_tensor_list, dim=0)
+        lap_tensor = torch.cat(lap_tensor_list, dim=0) if lap_tensor_list else None
+        return torch.cat(ent_tensor_list, dim=0), lap_tensor

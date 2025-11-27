@@ -101,12 +101,16 @@ class Example:
         tail_word = _parse_entity_name(self.tail)
         tail_encoded_inputs = _custom_tokenize(text=_concat_name_desc(tail_word, tail_desc))
 
+        relation_encoded_inputs = _custom_tokenize(text=self.relation)
+
         return {'hr_token_ids': hr_encoded_inputs['input_ids'],
                 'hr_token_type_ids': hr_encoded_inputs['token_type_ids'],
                 'tail_token_ids': tail_encoded_inputs['input_ids'],
                 'tail_token_type_ids': tail_encoded_inputs['token_type_ids'],
                 'head_token_ids': head_encoded_inputs['input_ids'],
                 'head_token_type_ids': head_encoded_inputs['token_type_ids'],
+                'relation_token_ids': relation_encoded_inputs['input_ids'],
+                'relation_token_type_ids': relation_encoded_inputs['token_type_ids'],
                 'obj': self}
 
 
@@ -178,7 +182,15 @@ def collate(batch_data: List[dict]) -> dict:
         [torch.LongTensor(ex['head_token_type_ids']) for ex in batch_data],
         need_mask=False)
 
+    relation_token_ids, relation_mask = to_indices_and_mask(
+        [torch.LongTensor(ex['relation_token_ids']) for ex in batch_data],
+        pad_token_id=get_tokenizer().pad_token_id)
+
     batch_exs = [ex['obj'] for ex in batch_data]
+    head_entity_idx = torch.LongTensor([entity_dict.entity_to_idx(ex.head_id)
+                                        if ex.head_id else -1 for ex in batch_exs])
+    tail_entity_idx = torch.LongTensor([entity_dict.entity_to_idx(ex.tail_id)
+                                        if ex.tail_id else -1 for ex in batch_exs])
     batch_dict = {
         'hr_token_ids': hr_token_ids,
         'hr_mask': hr_mask,
@@ -189,7 +201,11 @@ def collate(batch_data: List[dict]) -> dict:
         'head_token_ids': head_token_ids,
         'head_mask': head_mask,
         'head_token_type_ids': head_token_type_ids,
+        'relation_token_ids': relation_token_ids,
+        'relation_mask': relation_mask,
         'batch_data': batch_exs,
+        'head_entity_idx': head_entity_idx,
+        'tail_entity_idx': tail_entity_idx,
         'triplet_mask': construct_mask(row_exs=batch_exs) if not args.is_test else None,
         'self_negative_mask': construct_self_negative_mask(batch_exs) if not args.is_test else None,
     }

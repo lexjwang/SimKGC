@@ -29,8 +29,9 @@ def _dump_entity_embeddings(predictor: BertPredictor):
 
         logger.info('shard_id={}, from {} to {}'.format(shard_id, start, end))
         shard_entity_exs = entity_dict.entity_exs[start:end]
-        shard_entity_tensor = predictor.predict_by_entities(shard_entity_exs)
-        torch.save(shard_entity_tensor, _get_shard_path(shard_id=shard_id))
+        shard_entity_tensor, shard_lap_tensor = predictor.predict_by_entities(shard_entity_exs)
+        torch.save({'text': shard_entity_tensor, 'lap': shard_lap_tensor},
+                   _get_shard_path(shard_id=shard_id))
 
         logger.info('done for shard_id={}'.format(shard_id))
 
@@ -39,17 +40,22 @@ def _load_entity_embeddings():
     assert os.path.exists(_get_shard_path())
 
     shard_tensors = []
+    lap_tensors = []
     for start in range(0, len(entity_dict), SHARD_SIZE):
         shard_id = start // SHARD_SIZE
         shard_path = _get_shard_path(shard_id=shard_id)
-        shard_entity_tensor = torch.load(shard_path, map_location=lambda storage, loc: storage)
+        shard_data = torch.load(shard_path, map_location=lambda storage, loc: storage)
+        shard_entity_tensor = shard_data['text']
         logger.info('Load {} entity embeddings from {}'.format(shard_entity_tensor.size(0), shard_path))
         shard_tensors.append(shard_entity_tensor)
+        if shard_data.get('lap') is not None:
+            lap_tensors.append(shard_data['lap'])
 
     entity_tensor = torch.cat(shard_tensors, dim=0)
+    lap_tensor = torch.cat(lap_tensors, dim=0) if lap_tensors else None
     logger.info('{} entity embeddings in total'.format(entity_tensor.size(0)))
     assert entity_tensor.size(0) == len(entity_dict.entity_exs)
-    return entity_tensor
+    return entity_tensor, lap_tensor
 
 
 def predict_by_split():
@@ -62,15 +68,20 @@ def predict_by_split():
     predictor.load(ckt_path=args.eval_model_path, use_data_parallel=True)
     _dump_entity_embeddings(predictor)
 
-    entity_tensor = _load_entity_embeddings().cuda()
+    entity_tensor, lap_entity_tensor = _load_entity_embeddings()
+    entity_tensor = entity_tensor.cuda()
+    if lap_entity_tensor is not None:
+        lap_entity_tensor = lap_entity_tensor.cuda()
     forward_metrics = eval_single_direction(predictor,
                                             entity_tensor=entity_tensor,
                                             eval_forward=True,
-                                            batch_size=32)
+                                            batch_size=32,
+                                            entity_laplacian_tensor=lap_entity_tensor)
     backward_metrics = eval_single_direction(predictor,
                                              entity_tensor=entity_tensor,
                                              eval_forward=False,
-                                             batch_size=32)
+                                             batch_size=32,
+                                             entity_laplacian_tensor=lap_entity_tensor)
     metrics = {k: round((forward_metrics[k] + backward_metrics[k]) / 2, 4) for k in forward_metrics}
     logger.info('Averaged metrics: {}'.format(metrics))
 

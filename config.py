@@ -47,6 +47,12 @@ parser.add_argument('--max-num-tokens', default=50, type=int,
                     help='maximum number of tokens')
 parser.add_argument('--use-self-negative', action='store_true',
                     help='use head entity as negative')
+parser.add_argument('--laplacian-path', default='', type=str,
+                    help='Path to Laplacian vectors npz file')
+parser.add_argument('--laplacian-loss-weight', default=0.0, type=float,
+                    help='Weight for Laplacian branch loss')
+parser.add_argument('--laplacian-score-weight', default=0.0, type=float,
+                    help='Weight for combining Laplacian/Text scores during evaluation')
 
 parser.add_argument('-j', '--workers', default=1, type=int, metavar='N',
                     help='number of data loading workers')
@@ -85,6 +91,10 @@ assert not args.train_path or os.path.exists(args.train_path)
 assert args.pooling in ['cls', 'mean', 'max']
 assert args.task.lower() in ['wn18rr', 'fb15k237', 'wiki5m_ind', 'wiki5m_trans']
 assert args.lr_scheduler in ['linear', 'cosine']
+assert 0.0 <= args.laplacian_score_weight <= 1.0, 'laplacian-score-weight must be within [0, 1]'
+assert args.laplacian_loss_weight >= 0.0, 'laplacian-loss-weight must be non-negative'
+if (args.laplacian_loss_weight > 0 or args.laplacian_score_weight > 0) and not args.laplacian_path:
+    raise ValueError('laplacian-path is required when Laplacian weights are > 0')
 
 if args.model_dir:
     os.makedirs(args.model_dir, exist_ok=True)

@@ -8,7 +8,7 @@ import torch.utils.data
 
 from typing import Dict
 from transformers import get_linear_schedule_with_warmup, get_cosine_schedule_with_warmup
-from transformers import AdamW
+from torch.optim import AdamW
 
 from doc import Dataset, collate
 from utils import AverageMeter, ProgressMeter
@@ -115,6 +115,9 @@ class Trainer:
             outputs = ModelOutput(**outputs)
             logits, labels = outputs.logits, outputs.labels
             loss = self.criterion(logits, labels)
+            if outputs.lap_logits is not None and self.args.laplacian_loss_weight > 0:
+                lap_loss = self.criterion(outputs.lap_logits, labels)
+                loss = loss + self.args.laplacian_loss_weight * lap_loss
             losses.update(loss.item(), batch_size)
 
             acc1, acc3 = accuracy(logits, labels, topk=(1, 3))
@@ -159,6 +162,10 @@ class Trainer:
             loss = self.criterion(logits, labels)
             # tail -> head + relation
             loss += self.criterion(logits[:, :batch_size].t(), labels)
+            if outputs.lap_logits is not None and self.args.laplacian_loss_weight > 0:
+                lap_loss = self.criterion(outputs.lap_logits, labels)
+                lap_loss += self.criterion(outputs.lap_logits[:, :batch_size].t(), labels)
+                loss += self.args.laplacian_loss_weight * lap_loss
 
             acc1, acc3 = accuracy(logits, labels, topk=(1, 3))
             top1.update(acc1.item(), batch_size)
